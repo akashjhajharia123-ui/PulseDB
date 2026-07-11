@@ -9,7 +9,7 @@ jobs:
      with: {python-version: '3.12', cache: pip}
    - run: pip install -e './backend[dev]'
    - run: ruff check backend/app backend/tests
-   - run: mypy backend/app
+   - run: cd backend && mypy app
    - run: cd backend && pytest -q
    - run: python scripts/run_evals.py
  frontend:
