@@ -1,0 +1,25 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment: {POSTGRES_USER: pulsedb, POSTGRES_PASSWORD: pulsedb, POSTGRES_DB: pulsedb}
+    healthcheck: {test: ["CMD-SHELL", "pg_isready -U pulsedb"], interval: 5s, timeout: 3s, retries: 20}
+    volumes: [pgdata:/var/lib/postgresql/data]
+  redpanda:
+    image: redpandadata/redpanda:v24.2.8
+    command: [redpanda,start,--overprovisioned,--smp,1,--memory,512M,--reserve-memory,0M,--node-id,0,--check=false,--kafka-addr,PLAINTEXT://0.0.0.0:9092,--advertise-kafka-addr,PLAINTEXT://redpanda:9092]
+    healthcheck: {test: ["CMD-SHELL", "rpk cluster health | grep -q Healthy"], interval: 10s, timeout: 5s, retries: 20}
+  api:
+    build: {context: ., dockerfile: docker/backend.Dockerfile}
+    environment: {PULSEDB_DATABASE_URL: postgresql+asyncpg://pulsedb:pulsedb@postgres/pulsedb, PULSEDB_BROKER_BOOTSTRAP: redpanda:9092}
+    ports: ["8000:8000"]
+    depends_on: {postgres: {condition: service_healthy}, redpanda: {condition: service_healthy}}
+  worker:
+    build: {context: ., dockerfile: docker/backend.Dockerfile}
+    command: [python,-m,app.workers.runner]
+    environment: {PULSEDB_DATABASE_URL: postgresql+asyncpg://pulsedb:pulsedb@postgres/pulsedb, PULSEDB_BROKER_BOOTSTRAP: redpanda:9092}
+    depends_on: {postgres: {condition: service_healthy}, redpanda: {condition: service_healthy}}
+  frontend:
+    build: {context: ., dockerfile: docker/frontend.Dockerfile}
+    ports: ["5173:80"]
+    depends_on: [api]
+volumes: {pgdata: {}}

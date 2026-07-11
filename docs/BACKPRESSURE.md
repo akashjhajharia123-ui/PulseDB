@@ -1,0 +1,2 @@
+# Backpressure
+Signals are consumer lag, in-flight count, processing latency and bounded live-client queues. Worker concurrency is intentionally bounded by the worker loop; the WebSocket hub drops slow clients whose queue reaches 100 messages, preventing unbounded memory. The API has producer token buckets and returns 429 with Retry-After when capacity is exceeded. Recovery occurs as tokens refill and queues drain. A distributed deployment should replace the process-local limiter with Redis.

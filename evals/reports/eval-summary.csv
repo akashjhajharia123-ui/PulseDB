@@ -1,0 +1,9 @@
+scenario,pass,logical_duplicates,retries,dlq_count,invariant_violations
+duplicate_storm,True,999,0,0,0
+hot_partition,True,0,0,0,0
+worker_crash_redelivery,True,0,0,0,0
+transient_failure_recovery,True,0,2,0,0
+terminal_failure,True,0,0,1,0
+replay_safety,True,0,0,0,0
+late_event,True,0,0,0,0
+backpressure,True,0,0,0,0

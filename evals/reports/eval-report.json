@@ -1,0 +1,66 @@
+[
+  {
+    "scenario": "duplicate_storm",
+    "pass": true,
+    "logical_duplicates": 999,
+    "retries": 0,
+    "dlq_count": 0,
+    "invariant_violations": 0
+  },
+  {
+    "scenario": "hot_partition",
+    "pass": true,
+    "logical_duplicates": 0,
+    "retries": 0,
+    "dlq_count": 0,
+    "invariant_violations": 0
+  },
+  {
+    "scenario": "worker_crash_redelivery",
+    "pass": true,
+    "logical_duplicates": 0,
+    "retries": 0,
+    "dlq_count": 0,
+    "invariant_violations": 0
+  },
+  {
+    "scenario": "transient_failure_recovery",
+    "pass": true,
+    "logical_duplicates": 0,
+    "retries": 2,
+    "dlq_count": 0,
+    "invariant_violations": 0
+  },
+  {
+    "scenario": "terminal_failure",
+    "pass": true,
+    "logical_duplicates": 0,
+    "retries": 0,
+    "dlq_count": 1,
+    "invariant_violations": 0
+  },
+  {
+    "scenario": "replay_safety",
+    "pass": true,
+    "logical_duplicates": 0,
+    "retries": 0,
+    "dlq_count": 0,
+    "invariant_violations": 0
+  },
+  {
+    "scenario": "late_event",
+    "pass": true,
+    "logical_duplicates": 0,
+    "retries": 0,
+    "dlq_count": 0,
+    "invariant_violations": 0
+  },
+  {
+    "scenario": "backpressure",
+    "pass": true,
+    "logical_duplicates": 0,
+    "retries": 0,
+    "dlq_count": 0,
+    "invariant_violations": 0
+  }
+]
