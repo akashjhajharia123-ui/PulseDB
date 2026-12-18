@@ -1,24 +1,59 @@
 name: ci
 on: [push, pull_request]
+
 jobs:
- backend:
-  runs-on: ubuntu-latest
-  steps:
-   - uses: actions/checkout@v4
-   - uses: actions/setup-python@v5
-     with: {python-version: '3.12', cache: pip}
-   - run: pip install -e './backend[dev]'
-   - run: ruff check backend/app backend/tests
-   - run: cd backend && mypy app
-   - run: cd backend && pytest -q
-   - run: python scripts/run_evals.py
- frontend:
-  runs-on: ubuntu-latest
-  steps:
-   - uses: actions/checkout@v4
-   - uses: actions/setup-node@v4
-     with: {node-version: 22, cache: npm, cache-dependency-path: frontend/package-lock.json}
-   - run: cd frontend && npm ci
-   - run: cd frontend && npm run lint
-   - run: cd frontend && npm run typecheck
-   - run: cd frontend && npm run build
+  backend:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env: {POSTGRES_USER: pulsedb, POSTGRES_PASSWORD: pulsedb, POSTGRES_DB: pulsedb}
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U pulsedb" --health-interval 5s --health-timeout 3s --health-retries 20
+      kafka:
+        image: apache/kafka:3.9.1
+        ports: ["9092:9092"]
+    env:
+      PULSEDB_DATABASE_URL: postgresql+asyncpg://pulsedb:pulsedb@localhost:5432/pulsedb
+      PULSEDB_BROKER_BOOTSTRAP: localhost:9092
+      PULSEDB_TEST_KAFKA: localhost:9092
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12", cache: pip}
+      - run: pip install -e './backend[dev]'
+      - run: cd backend && ruff check app tests && ruff format --check app tests
+      - run: cd backend && mypy app
+      - name: Unit tests on SQLite
+        run: cd backend && PULSEDB_DATABASE_URL=sqlite+aiosqlite:///./test.db pytest -q
+      - name: Wait for Kafka
+        run: |
+          python - <<'PY'
+          import asyncio
+          from aiokafka.admin import AIOKafkaAdminClient
+          async def main():
+              for _ in range(60):
+                  try:
+                      a = AIOKafkaAdminClient(bootstrap_servers="localhost:9092"); await a.start(); await a.close(); return
+                  except Exception:
+                      await asyncio.sleep(2)
+              raise SystemExit("kafka not ready")
+          asyncio.run(main())
+          PY
+      - name: Tests on Postgres + Kafka (concurrency and redelivery)
+        run: cd backend && pytest -q
+      - name: Chaos test (kills workers, checks 0 lost / 0 double-counted)
+        run: python evals/chaos.py --events 2000 --kills 5
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: {name: chaos-report, path: evals/reports/}
+
+  frontend:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: {node-version: 22, cache: npm, cache-dependency-path: frontend/package-lock.json}
+      - run: cd frontend && npm ci
+      - run: cd frontend && npm run lint && npm run typecheck && npm run build

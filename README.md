@@ -1,119 +1,126 @@
 # PulseDB
 
-PulseDB is a production-style real-time event ingestion, durable processing, replay, aggregation, failure-recovery, observability, and live analytics platform. It is deliberately a modular monolith around PostgreSQL and a Kafka-compatible Redpanda stream: enough real infrastructure to demonstrate distributed-systems boundaries without resume-driven microservices.
+An event pipeline that **never loses an event and never counts one twice, even when its
+processes are killed mid-batch.** FastAPI ingestion, a transactional outbox, Kafka (or
+Redpanda), idempotent workers on PostgreSQL, retries with backoff, a dead-letter queue with
+replay, and a live dashboard.
 
-```mermaid
-flowchart LR
- P[Producers / Python SDK] --> A[FastAPI ingestion]
- A --> D[(PostgreSQL acceptance log)]
- A --> K[(Redpanda / Kafka)]
- K --> W[Bounded worker]
- W --> D
- W --> R[Retry]
- W --> Q[DLQ]
- Q --> X[Replay]
- W --> G[Window aggregates]
- G --> D
- A --> L[WebSocket hub]
- L --> U[React dashboard]
+```
+producer → API → Postgres outbox → relay → Kafka → workers → Postgres (effects, counters)
+                                                      └→ retries → dead-letter queue → replay
 ```
 
-## Core guarantees
+## Proof: the chaos test
 
-- Acceptance and processing are separate states.
-- `event_id` is unique in the persisted ingestion scope; a database unique constraint closes concurrent API races.
-- Transport/processing target is at-least-once. Consumer effects are protected independently by `processed_events(event_id)` and unique projection keys.
-- Ordering is only within a broker partition under a fixed partition count. `partition_key` is the Kafka message key.
-- Retries are bounded, exponential and jittered. Terminal or exhausted events become durable DLQ evidence.
-- Replay is bounded, auditable and duplicate-safe by default: already processed IDs are skipped.
-- Aggregates use UTC event-time buckets (1m, 5m, 1h) with a 10-minute lateness bound.
-- Live updates come from backend activity; production UI has no timer-generated metrics.
+`evals/chaos.py` starts the API, 1 relay and 3 workers as separate processes on real Postgres
+and Kafka, sends 5,000 events (re-sending 10% of them, as producer retries do, and mixing in
+events that fail), and **`kill -9`s workers and the relay while they work**. Then it checks the
+database:
 
-## What PulseDB Does Not Claim
+| Check | Result |
+|---|---|
+| every accepted event stored exactly once (5,000 of 5,482 sends) | PASS |
+| no event lost: all processed or dead-lettered | PASS (0 lost) |
+| each processable event has exactly one effect | PASS (4,987 / 4,987) |
+| per-minute counters counted each event exactly once | PASS (4,987) |
+| only poison events stay in the DLQ after replay | PASS (13) |
+| crashes really caused redeliveries | PASS (178 redeliveries, all skipped) |
 
-- No global ordering.
-- No magical exactly-once delivery.
-- No infinite retention.
-- No multi-region consensus.
-- No complete Confluent-level schema compatibility; only a documented subset is checked.
+11 worker SIGKILLs, 1 relay SIGKILL, 38 DLQ replays. Full numbers:
+[`evals/reports/chaos-report.md`](evals/reports/chaos-report.md). CI runs a 2,000-event
+version of this test on every push.
 
-## Event lifecycle
+## How it works
 
-`validate -> authenticate/rate-limit -> durable acceptance record -> publish -> worker -> idempotency check -> handler -> projection + aggregate + processed marker transaction -> commit offset`. A crash after DB commit and before offset commit causes redelivery; the processed marker makes the repeated business effect a no-op.
+**1. The API only writes to Postgres (transactional outbox).** `POST /api/v1/events` validates
+the event and inserts it into `events` with `published_at = NULL`, then returns `202`. A
+unique index on `event_id` turns producer retries into `"duplicate"` instead of a second event.
+The API never talks to Kafka, so there is no "saved but never published" crash window.
 
-## Quickstart
+**2. The relay moves the outbox into Kafka.** It locks a batch of unpublished rows
+(`FOR UPDATE SKIP LOCKED`, so several relays can run), publishes each with the
+`partition_key` as the Kafka key (per-key ordering), waits for the broker ack (`acks=all`,
+idempotent producer), and only then sets `published_at`. If it dies after the ack but before
+saving, the event is published twice. That is allowed: step 3 absorbs it.
+
+**3. Workers apply each event's effects exactly once.** For each message, a single
+database transaction:
+1. claims the event: `INSERT INTO processed_events (event_id) ... ON CONFLICT DO NOTHING`.
+   If nothing was inserted, the event was already processed, so the worker skips it;
+2. stores the business effect (projection);
+3. updates the 1m / 5m / 1h counters with an atomic upsert (`value = value + 1`), so
+   concurrent workers never overwrite each other;
+4. marks the event `processed`.
+
+The Kafka offset is committed **after** that transaction. A worker killed in between causes
+a redelivery, and step 1 turns it into a no-op. This is at-least-once delivery with
+exactly-once effects.
+
+**4. Failures.** Transient errors (timeouts, lost connections) are retried with exponential
+backoff and jitter (3 attempts). Each attempt is its own transaction, so a failed attempt
+leaves nothing behind. Exhausted or terminal errors (bad data, unknown type) go to
+`dead_letters` and a DLQ topic. Replay puts the event back in the outbox; replaying an
+already-processed event is skipped by the claim, so replays are always safe.
+
+More detail: [delivery semantics, crash by crash](docs/DELIVERY_SEMANTICS.md) ·
+[invariants](docs/INVARIANTS.md) · [architecture](ARCHITECTURE.md) ·
+[decisions](docs/decisions) · [runbook](docs/RUNBOOK.md)
+
+## Run it
 
 ```bash
 cp .env.example .env
-docker compose up --build
-# UI: http://localhost:5173  API docs: http://localhost:8000/docs
-python scripts/run_demo.py
+docker compose up --build --scale worker=3
+# Dashboard: http://localhost:5173   API docs: http://localhost:8000/docs
+python scripts/run_demo.py            # sends 200 demo events
 ```
 
-Without Docker, the backend defaults to SQLite for local development:
+Without Docker: run Postgres and Kafka locally, then in `backend/`:
+```bash
+pip install -e '.[dev]'
+uvicorn app.main:app --reload          # API
+python -m app.workers.relay            # outbox relay
+python -m app.workers.runner           # worker (start several)
+```
+
+## Tests
 
 ```bash
 cd backend
-python -m venv .venv && source .venv/bin/activate
-pip install -e '.[dev]'
-uvicorn app.main:app --reload
+pytest                                 # SQLite + in-memory broker (19 tests)
+PULSEDB_DATABASE_URL=postgresql+asyncpg://pulsedb:pulsedb@localhost:5432/pulsedb \
+PULSEDB_TEST_KAFKA=localhost:9092 pytest   # + Postgres concurrency and real-Kafka tests (22)
+cd .. && python evals/chaos.py --events 5000   # the chaos test (needs Postgres + Kafka)
 ```
 
-## API example
+Tests cover: duplicate ingestion, relay publishing once, worker crash before offset commit,
+relay crash after publish, transient retry, DLQ then replay, terminal failures, duplicate-safe
+range replay, 8 workers racing on one event, and 200 concurrent counter updates.
 
-```bash
-curl -X POST http://localhost:8000/api/v1/events \
-  -H 'content-type: application/json' -H 'x-api-key: demo-key' \
-  -d '{"event_id":"evt_demo123","event_type":"order.created","schema_version":1,"producer_id":"checkout","partition_key":"customer_123","occurred_at":"2026-07-10T10:00:00Z","payload":{"order_id":"ord_123","amount":2499,"currency":"INR"}}'
-```
+## API
 
-## SDK
+| Method | Path | Purpose |
+|---|---|---|
+| POST | `/api/v1/events`, `/api/v1/events/batch` | Ingest (needs `x-api-key`) |
+| GET | `/api/v1/events`, `/api/v1/events/{id}` | Browse events and their processing attempts |
+| POST/GET | `/api/v1/schemas/{type}/versions` | JSON Schema registry with compatibility checks |
+| GET | `/api/v1/dlq` · POST `/api/v1/dlq/{id}/replay` | Dead-letter queue and replay |
+| POST | `/api/v1/replay/jobs` | Range replay (dry run by default) |
+| GET | `/api/v1/analytics/overview`, `/analytics/timeseries` | Pipeline counts and per-window throughput |
+| GET | `/api/v1/workers` | Worker liveness and lag (heartbeats) |
+| WS | `/api/v1/live` | Overview snapshot every second |
+| GET | `/metrics`, `/health`, `/ready` | Prometheus metrics and probes |
 
-```python
-from pulsedb import PulseDBClient
-with PulseDBClient() as client:
-    client.send_event("order.created", "customer_123", {"order_id": "ord_123", "amount": 2499})
-```
+## Limits (on purpose)
 
-## Testing and evals
+- Ordering is per `partition_key`, not global.
+- "Exactly once" covers effects stored in Postgres. A handler that called an external API
+  (e.g. sent an email) could still do that twice.
+- The rate limiter is per API process; several API replicas would need Redis.
+- Workers handle one message at a time per process; scale by adding workers, up to the
+  topic's partition count.
 
-```bash
-make test
-make lint
-make typecheck
-python scripts/run_evals.py
-cd frontend && npm ci && npm run lint && npm run typecheck && npm run build
-```
+## Stack
 
-The deterministic eval harness writes JSON, CSV and Markdown evidence under `evals/reports/`. It does not substitute for real broker integration tests.
-
-## Benchmarking
-
-See `benchmarks/README.md`. The harness records actual Locust results only; this repository makes no throughput claim from an unexecuted benchmark.
-
-## Security
-
-See `SECURITY.md`. API keys are development-friendly producer identification, not an enterprise identity system. Configure secrets through environment variables.
-
-## Project structure
-
-- `backend/app`: API, DB models, streaming adapters, worker, aggregation, replay-facing APIs, observability
-- `backend/tests`: behavioral unit/integration/security tests
-- `frontend`: React/TypeScript dashboard
-- `sdk/python`: producer SDK
-- `evals`: invariant-oriented evaluation harness
-- `benchmarks`: Locust scenarios and evidence policy
-- `docs`: semantics, invariants, backpressure, ADRs and runbooks
-- `docker`: non-root backend and frontend images
-
-## Limitations
-
-The build environment used for this archive had no Docker binary, so Redpanda/PostgreSQL compose runtime checks were not executed there. The local fallback rate limiter is process-local; distributed deployments should use a Redis-backed token bucket. Replay cancellation and projection-generation rebuilds are not implemented. The dashboard has complete navigation and real API wiring, but several operational pages intentionally render honest empty states rather than fabricated data.
-
-## Roadmap
-
-1. Transactional outbox between acceptance DB commit and broker publication.
-2. Redis-backed distributed rate limiting and pressure signals.
-3. Staged retry topics with explicit delay tiers.
-4. Projection generations for destructive rebuild replay.
-5. Testcontainers real-infrastructure suite and measured benchmark reports.
+Python 3.12 · FastAPI · SQLAlchemy 2 (async) · PostgreSQL 16 · Kafka / Redpanda (aiokafka) ·
+Prometheus · React + TypeScript + Recharts · pytest · GitHub Actions

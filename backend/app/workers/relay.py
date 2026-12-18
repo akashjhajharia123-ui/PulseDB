@@ -39,7 +39,7 @@ class OutboxRelay:
                 .order_by(EventRecord.id)
                 .limit(self.batch_size)
             )
-            if s.bind.dialect.name == "postgresql":
+            if engine.dialect.name == "postgresql":
                 # Several relays can run at once; each locks different rows.
                 q = q.with_for_update(skip_locked=True)
             rows = (await s.execute(q)).scalars().all()

@@ -62,8 +62,8 @@ async def post_batch(batch: BatchRequest, _: str = Depends(rate_limited)) -> dic
         raise HTTPException(413, "batch too large")
     results = []
     for event in batch.events:
-        status, _ = await ingestion.accept(event)
-        results.append({"status": status, "event_id": event.event_id})
+        outcome, _record = await ingestion.accept(event)
+        results.append({"status": outcome, "event_id": event.event_id})
     return {"results": results}
 
 
