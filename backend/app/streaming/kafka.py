@@ -40,6 +40,9 @@ class KafkaConsumer:
             group_id=group or settings.consumer_group,
             enable_auto_commit=False,
             auto_offset_reset="earliest",
+            # Notice a dead worker within ~6 s instead of the 10 s default.
+            session_timeout_ms=6000,
+            heartbeat_interval_ms=2000,
         )
 
     async def start(self) -> None:

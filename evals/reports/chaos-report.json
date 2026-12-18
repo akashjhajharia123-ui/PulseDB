@@ -1,0 +1,42 @@
+{
+  "passed": true,
+  "run_at": "2026-12-18T10:50:55.963079+00:00",
+  "events": 5000,
+  "event_mix": {
+    "normal": 4857,
+    "transient_recovers": 105,
+    "dlq_then_replay": 25,
+    "poison": 13
+  },
+  "requests_sent": {
+    "sent": 5482,
+    "accepted": 5000,
+    "duplicate": 482
+  },
+  "workers": 3,
+  "worker_kills_sigkill": 11,
+  "relay_kills_sigkill": 1,
+  "dlq_replayed": 38,
+  "ingest_seconds": 15.45,
+  "processing_seconds_under_chaos": 101.44,
+  "found": {
+    "unique_events_stored": 5000,
+    "processed_markers": 4987,
+    "projections": 4987,
+    "aggregate_total": 4987,
+    "lost_events": 0,
+    "still_dead_lettered": 13,
+    "redeliveries_skipped": 178,
+    "failed_attempts": 361,
+    "kafka_publishes": 5038
+  },
+  "expected_processed": 4987,
+  "checks": {
+    "every accepted event stored exactly once": true,
+    "no event lost (all processed or dead-lettered)": true,
+    "each processable event has exactly one effect": true,
+    "aggregates counted each event exactly once": true,
+    "only poison events remain in the DLQ": true,
+    "crashes really caused redeliveries": true
+  }
+}
