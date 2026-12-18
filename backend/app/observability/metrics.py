@@ -1,2 +1,13 @@
-from prometheus_client import Counter,Histogram,Gauge
-events_ingested=Counter("events_ingested_total","Accepted events"); duplicates=Counter("events_duplicate_total","Duplicates"); rejected=Counter("events_rejected_total","Rejected"); processed=Counter("events_processed_total","Processed"); failures=Counter("processing_failures_total","Failures"); retries=Counter("retries_total","Retries"); dlq_total=Counter("dlq_events_total","DLQ"); replay_total=Counter("replay_events_total","Replay"); ingestion_latency=Histogram("ingestion_latency_seconds","Ingestion latency"); processing_latency=Histogram("processing_latency_seconds","Processing latency"); consumer_lag=Gauge("consumer_lag","Consumer lag"); in_flight=Gauge("in_flight_events","In flight"); dlq_depth=Gauge("dlq_depth","DLQ depth"); live_connections=Gauge("active_live_connections","Live connections")
+from prometheus_client import Counter, Gauge, Histogram
+
+events_ingested = Counter("events_ingested_total", "Events accepted by the API")
+duplicates = Counter("events_duplicate_total", "Duplicate event_ids rejected at ingestion")
+published = Counter("events_published_total", "Events published to Kafka by the outbox relay")
+processed = Counter("events_processed_total", "Events whose effects were committed")
+redeliveries = Counter("events_redelivered_total", "Already-processed events delivered again")
+failures = Counter("processing_failures_total", "Failed processing attempts", ["category"])
+retries = Counter("retries_total", "Retries of transient failures")
+dlq_total = Counter("dlq_events_total", "Events moved to the dead-letter queue")
+replayed = Counter("replay_events_total", "Events re-queued by replay")
+processing_latency = Histogram("processing_latency_seconds", "Time to process one event")
+consumer_lag = Gauge("consumer_lag", "Messages behind the end of the topic", ["worker"])

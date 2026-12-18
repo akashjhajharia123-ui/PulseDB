@@ -11,3 +11,7 @@ dist/
 build/
 coverage*/
 benchmarks/reports/*.tmp
+backend/*.egg-info/
+backend/test.db
+backend/pulsedb.db
+evals/reports/chaos-*.log

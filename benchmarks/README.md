@@ -1,2 +1,4 @@
 # Benchmarks
-Install Locust and run `locust -f benchmarks/scenarios/locustfile.py --host http://localhost:8000`. Record hardware, timestamp, configuration, API acceptance throughput and end-to-end processing throughput separately. No benchmark numbers are committed because no representative run was executed in the build environment.
+`locust -f benchmarks/scenarios/locustfile.py --host http://localhost:8000` measures API
+acceptance throughput only. End-to-end correctness under failure is measured by
+`evals/chaos.py`, whose committed report is in `evals/reports/`.

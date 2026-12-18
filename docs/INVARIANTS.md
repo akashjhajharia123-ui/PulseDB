@@ -1,9 +1,10 @@
-# Invariants
-1. One `event_id` cannot create duplicate logical projection effects within retained DB state.
-2. A terminal event creates at most one DLQ row because `dead_letters.event_id` is unique.
-3. Replay evidence retains source criteria/job identity; DLQ replay never deletes the DLQ row.
-4. Same partition key maps consistently under a fixed partition count.
-5. API acceptance never reports processing success.
-6. Envelope/schema validation failures do not enter normal processing.
-7. Live fan-out cannot create unbounded per-client queues.
-8. Aggregate increments occur only in the same first-success transaction guarded by the processed marker.
+# Invariants (checked by tests and by evals/chaos.py)
+
+1. An `event_id` is stored once: `events.event_id` is unique, and a re-send returns `duplicate`.
+2. Every accepted event ends up `processed` or `dlq`; none stays in the outbox or Kafka.
+3. Each processed event has exactly one `processed_events` row and one projection.
+4. The 1-minute window counts sum to the number of processed events (within the lateness bound).
+5. A failed attempt leaves no partial effects (one transaction per attempt).
+6. A dead-lettered event has one `dead_letters` row; replays update it, never duplicate it.
+7. Replaying already-processed events changes no counts.
+8. The API never reports "processed"; it reports "accepted" (stored), and processing is async.
