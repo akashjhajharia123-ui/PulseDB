@@ -1,7 +1,8 @@
-from alembic import context
 from sqlalchemy import engine_from_config, pool
+
+from alembic import context
+from app.models import entities  # noqa: F401 - registers the tables
 from app.models.base import Base
-from app.models import entities
 
 config = context.config
 target_metadata = Base.metadata

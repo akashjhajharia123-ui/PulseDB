@@ -257,13 +257,12 @@ async def timeseries(
 
 @router.get("/workers")
 async def workers() -> list[dict[str, Any]]:
+    """Workers send a heartbeat every 2 s; one silent for 10 s is reported as down."""
+    cutoff = datetime.now(UTC) - timedelta(seconds=10)
     async with Session() as s:
-        return [
-            as_dict(x)
-            for x in (
-                await s.execute(select(WorkerHeartbeat).order_by(WorkerHeartbeat.worker_id))
-            ).scalars()
-        ]
+        q = select(WorkerHeartbeat).order_by(WorkerHeartbeat.seen_at.desc()).limit(20)
+        rows = (await s.execute(q)).scalars().all()
+    return [as_dict(w) | {"alive": w.seen_at >= cutoff} for w in rows]
 
 
 @router.websocket("/live")

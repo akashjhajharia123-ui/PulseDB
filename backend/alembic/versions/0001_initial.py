@@ -4,8 +4,8 @@ Revises:
 """
 
 from alembic import op
+from app.models import entities  # noqa: F401 - registers the tables
 from app.models.base import Base
-from app.models import entities
 
 revision = "0001"
 down_revision = None
